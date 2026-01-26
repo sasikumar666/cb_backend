@@ -6,13 +6,13 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class OpenRouterConfig {
     
-    @Value("${openrouter.api.url}")
+    @Value("${huggingface.api.url}")
     private String apiUrl;
     
-    @Value("${openrouter.api.key}")
+    @Value("${huggingface.api.key}")
     private String apiKey;
     
-    @Value("${openrouter.default.model}")
+    @Value("${huggingface.default.model}")
     private String defaultModel;
 
     public String getApiUrl() {

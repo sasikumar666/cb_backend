@@ -1,6 +1,7 @@
 package com.example.openrouter.controller;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,6 +15,7 @@ import com.example.openrouter.dto.ChatResponse;
 import com.example.openrouter.service.OpenRouterService;
 
 import jakarta.validation.Valid;
+import reactor.core.publisher.Flux;
 
 @RestController
 @RequestMapping("/api/chat")
@@ -31,6 +33,7 @@ public class ChatController {
     }
     @PostMapping
     public ResponseEntity<ChatResponse> chat(@Valid @RequestBody ChatRequest request) {
+       System.out.println("Request: " + request);
         ChatResponse response = openRouterService.chat(request);
         
         if (response.getError() != null) {
@@ -43,5 +46,11 @@ public class ChatController {
     @GetMapping("/health")
     public ResponseEntity<String> health() {
         return ResponseEntity.ok("Service is running");
+    }
+
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_PLAIN_VALUE)
+    public Flux<String> streamChat(@Valid @RequestBody ChatRequest request) {
+        return openRouterService.streamChat(request)
+                .doOnError(error -> System.err.println("Stream error: " + error.getMessage()));
     }
 }

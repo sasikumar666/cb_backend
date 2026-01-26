@@ -1,5 +1,6 @@
 package com.example.openrouter.service;
 
+import com.example.openrouter.client.OpenRouterClient;
 import com.example.openrouter.config.OpenRouterConfig;
 import com.example.openrouter.dto.ChatRequest;
 import com.example.openrouter.dto.ChatResponse;
@@ -8,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,11 +22,13 @@ public class OpenRouterService {
     private final RestTemplate restTemplate;
     private final OpenRouterConfig config;
     private final ObjectMapper objectMapper;
+    private final OpenRouterClient openRouterClient;
 
-    public OpenRouterService(OpenRouterConfig config) {
+    public OpenRouterService(OpenRouterConfig config, OpenRouterClient openRouterClient) {
         this.config = config;
         this.restTemplate = new RestTemplate();
         this.objectMapper = new ObjectMapper();
+        this.openRouterClient = openRouterClient;
     }
 
     public ChatResponse chat(ChatRequest request) {
@@ -70,8 +74,6 @@ public class OpenRouterService {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("Authorization", "Bearer " + config.getApiKey());
-            headers.set("HTTP-Referer", "http://localhost:8080"); // Optional: your site URL
-            headers.set("X-Title", "OpenRouter LLM Service"); // Optional: your app name
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
@@ -97,7 +99,21 @@ public class OpenRouterService {
             return new ChatResponse(content, usedModel);
 
         } catch (Exception e) {
-            return new ChatResponse("Error calling OpenRouter API: " + e.getMessage());
+            return new ChatResponse("Error calling Hugging Face API: " + e.getMessage());
         }
+    }
+
+    public Flux<String> streamChat(ChatRequest request) {
+        String message = request.getMessage();
+        if (message == null && request.getMessages() != null && !request.getMessages().isEmpty()) {
+            message = String.join(" ", request.getMessages());
+        }
+        
+        return openRouterClient.streamChat(
+            message,
+            request.getModel(),
+            request.getTemperature(),
+            request.getMaxTokens()
+        );
     }
 }
