@@ -1,15 +1,5 @@
 package com.example.openrouter.client;
 
-import com.example.openrouter.config.OpenRouterConfig;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.core.io.buffer.DataBuffer;
-import org.springframework.core.io.buffer.DataBufferUtils;
-import org.springframework.http.MediaType;
-import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.core.publisher.Flux;
-
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -17,14 +7,31 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
+
+import com.example.openrouter.config.OpenRouterProperties;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import reactor.core.publisher.Flux;
+
 @Component
 public class OpenRouterClient {
 
+    private static final Logger log = LoggerFactory.getLogger(OpenRouterClient.class);
+
     private final WebClient webClient;
-    private final OpenRouterConfig config;
+    private final OpenRouterProperties config;
     private final ObjectMapper objectMapper;
 
-    public OpenRouterClient(OpenRouterConfig config) {
+    public OpenRouterClient(OpenRouterProperties config) {
         this.config = config;
         this.objectMapper = new ObjectMapper();
         this.webClient = WebClient.builder()
@@ -35,18 +42,16 @@ public class OpenRouterClient {
     }
 
     public Flux<String> streamChat(String message, String model, Double temperature, Integer maxTokens) {
-        // Prepare request body
         Map<String, Object> requestBody = new HashMap<>();
         
         String modelToUse = (model != null && !model.isEmpty()) ? model : config.getDefaultModel();
         requestBody.put("model", modelToUse);
         requestBody.put("stream", true);
         
-        // Prepare messages
         List<Map<String, String>> messages = new ArrayList<>();
         Map<String, String> systemMessage = new HashMap<>();
         systemMessage.put("role", "system");
-        systemMessage.put("content", "You are a helpful assistant.");
+        systemMessage.put("content", config.getSystemPrompt());
         messages.add(systemMessage);
         
         Map<String, String> userMessage = new HashMap<>();
@@ -63,6 +68,8 @@ public class OpenRouterClient {
             requestBody.put("max_tokens", maxTokens);
         }
 
+        log.debug("Sending streaming chat request with model: {}", modelToUse);
+
         return webClient.post()
                 .uri("/chat/completions")
                 .bodyValue(requestBody)
@@ -74,7 +81,6 @@ public class OpenRouterClient {
                     return content;
                 })
                 .flatMap(chunk -> {
-                    // Split by newlines and emit each line
                     String[] lines = chunk.split("\n");
                     return Flux.fromArray(lines)
                             .filter(line -> !line.trim().isEmpty());
@@ -82,7 +88,14 @@ public class OpenRouterClient {
                 .flatMap(this::parseSSELine)
                 .filter(token -> token != null && !token.isEmpty())
                 .timeout(Duration.ofMinutes(5))
-                .onErrorResume(error -> Flux.just("[ERROR] " + error.getMessage()));
+                .onErrorResume(WebClientResponseException.class, error -> {
+                    log.error("HTTP error response: {} - {}", error.getStatusCode(), error.getResponseBodyAsString());
+                    return Flux.just("[ERROR] HTTP " + error.getStatusCode() + ": " + error.getMessage());
+                })
+                .onErrorResume(Exception.class, error -> {
+                    log.error("Stream error: {}", error.getMessage(), error);
+                    return Flux.just("[ERROR] " + error.getMessage());
+                });
     }
 
     private Flux<String> parseSSELine(String line) {
@@ -90,13 +103,11 @@ public class OpenRouterClient {
             return Flux.empty();
         }
 
-        // Check for [DONE] marker
         String trimmed = line.trim();
         if (trimmed.equals("data: [DONE]")) {
             return Flux.empty();
         }
 
-        // Parse SSE format: data: {json}
         if (!trimmed.startsWith("data: ")) {
             return Flux.empty();
         }
@@ -118,7 +129,7 @@ public class OpenRouterClient {
                 }
             }
         } catch (Exception e) {
-            // Ignore parsing errors for malformed JSON
+            log.debug("Failed to parse SSE line: {}", line);
         }
 
         return Flux.empty();
